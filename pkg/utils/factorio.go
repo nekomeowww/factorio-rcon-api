@@ -21,6 +21,9 @@ func StringListToPlayers(list string) ([]*v1.Player, error) {
 
 	for _, line := range split {
 		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
 
 		parts := strings.Split(line, " ")
 		if len(parts) > 2 { //nolint:mnd

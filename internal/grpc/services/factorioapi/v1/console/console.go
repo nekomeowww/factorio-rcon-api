@@ -430,10 +430,8 @@ func (s *ConsoleService) CommandPlayers(ctx context.Context, req *v1.CommandPlay
 		return nil, apierrors.NewErrInternal().WithDetail(err.Error()).WithError(err).WithCaller().AsStatus()
 	}
 
-	lines := strings.Split(resp, "\n")
-	lines = lines[1 : len(lines)-1]
-
-	players, err := utils.StringListToPlayers(strings.Join(lines, "\n"))
+	_, playerList, _ := strings.Cut(resp, "\n")
+	players, err := utils.StringListToPlayers(playerList)
 	if err != nil {
 		return nil, err
 	}

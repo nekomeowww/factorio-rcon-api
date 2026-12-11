@@ -129,20 +129,21 @@ func (s *ConsoleService) CommandResetTips(ctx context.Context, req *v2.CommandRe
 }
 
 var (
-	regexpEvolutionFactor = regexp.MustCompile(`(.*) - Evolution factor: ([0-9.]+)\. \(Time ([0-9.]+)%\) \(Pollution ([0-9.]+)%\) \(Spawner kills ([0-9.]+)%\)`)
+	regexpEvolutionFactor = regexp.MustCompile(`^(?:(.+) - )?Evolution factor: ([0-9.]+)\. \(Time ([0-9.]+)%\) \(Pollution ([0-9.]+)%\) \(Spawner kills ([0-9.]+)%\)$`)
 )
 
-func parseEvolutionFactorLine(resp string) (*v2.Evolution, error) {
-	normalized := strings.TrimSuffix(resp, "\n")
+func parseEvolutionFactorLine(resp, surfaceName string) (*v2.Evolution, error) {
+	normalized := strings.TrimSpace(resp)
 
 	// output: Nauvis - Evolution factor: 0.0000. (Time 0%) (Pollution 0%) (Spawner kills 0%)
-	match := regexpEvolutionFactor.FindStringSubmatch(resp)
-	if len(match) != 6 {
-		return nil, apierrors.NewErrBadRequest().WithDetailf("failed to parse evolution factor: %s due to matches not equals 6", normalized).AsStatus()
+	match := regexpEvolutionFactor.FindStringSubmatch(normalized)
+	if len(match) != 6 || (surfaceName == "" && match[1] == "") {
+		return nil, apierrors.NewErrBadRequest().WithDetailf("failed to parse evolution factor: %s", normalized).AsStatus()
 	}
 
-	// match[1] is the name
-	planetName := match[1]
+	if surfaceName == "" {
+		surfaceName = match[1]
+	}
 
 	// match[2] is the evolution factor
 	evolutionFactor, err := strconv.ParseFloat(match[2], 64)
@@ -169,7 +170,7 @@ func parseEvolutionFactorLine(resp string) (*v2.Evolution, error) {
 	}
 
 	return &v2.Evolution{
-		SurfaceName:     planetName,
+		SurfaceName:     surfaceName,
 		EvolutionFactor: evolutionFactor,
 		Time:            time,
 		Pollution:       pollution,
@@ -198,7 +199,7 @@ func (s *ConsoleService) CommandEvolution(ctx context.Context, req *v2.CommandEv
 
 	evolutions := make([]*v2.Evolution, 0, len(lines))
 	for _, line := range lines {
-		evolution, err := parseEvolutionFactorLine(line)
+		evolution, err := parseEvolutionFactorLine(line, "")
 		if err != nil {
 			return nil, err
 		}
@@ -212,7 +213,31 @@ func (s *ConsoleService) CommandEvolution(ctx context.Context, req *v2.CommandEv
 }
 
 func (s *ConsoleService) CommandEvolutionGet(ctx context.Context, req *v2.CommandEvolutionGetRequest) (*v2.CommandEvolutionGetResponse, error) {
-	resp, err := s.rcon.Execute(ctx, "/evolution "+req.SurfaceName)
+	surfaces, err := s.CommandEvolution(ctx, &v2.CommandEvolutionRequest{})
+	if err != nil {
+		return nil, err
+	}
+
+	var surfaceName string
+	for _, evolution := range surfaces.Evolutions {
+		if evolution.SurfaceName == req.SurfaceName {
+			surfaceName = evolution.SurfaceName
+			break
+		}
+		if surfaceName == "" && strings.EqualFold(evolution.SurfaceName, req.SurfaceName) {
+			surfaceName = evolution.SurfaceName
+		}
+	}
+	notFound := apierrors.NewErrNotFound().WithDetailf("surface %s does not exist", req.SurfaceName)
+	if surfaceName == "" {
+		return nil, notFound.AsStatus()
+	}
+
+	resp, err := s.rcon.Execute(ctx, "/evolution "+surfaceName)
+	// Factorio lists built-in planets by display label but can require a lowercase command argument.
+	if err == nil && strings.Contains(resp, "does not exist") && surfaceName != strings.ToLower(surfaceName) {
+		resp, err = s.rcon.Execute(ctx, "/evolution "+strings.ToLower(surfaceName))
+	}
 	if err != nil {
 		if errors.Is(err, rcon.ErrTimeout) {
 			return nil, apierrors.NewErrTimeout().WithDetail("RCON connection is not established within deadline threshold").AsStatus()
@@ -221,10 +246,10 @@ func (s *ConsoleService) CommandEvolutionGet(ctx context.Context, req *v2.Comman
 		return nil, apierrors.NewErrBadRequest().WithDetail(err.Error()).AsStatus()
 	}
 	if strings.Contains(resp, "does not exist") {
-		return nil, apierrors.NewErrNotFound().WithDetailf("surface %s does not exist", req.SurfaceName).AsStatus()
+		return nil, notFound.AsStatus()
 	}
 
-	evolution, err := parseEvolutionFactorLine(resp)
+	evolution, err := parseEvolutionFactorLine(resp, surfaceName)
 	if err != nil {
 		return nil, err
 	}
@@ -486,10 +511,8 @@ func (s *ConsoleService) CommandPlayers(ctx context.Context, req *v2.CommandPlay
 		return nil, apierrors.NewErrInternal().WithDetail(err.Error()).WithError(err).WithCaller().AsStatus()
 	}
 
-	lines := strings.Split(resp, "\n")
-	lines = lines[1 : len(lines)-1]
-
-	players, err := utils.StringListToPlayers(strings.Join(lines, "\n"))
+	_, playerList, _ := strings.Cut(resp, "\n")
+	players, err := utils.StringListToPlayers(playerList)
 	if err != nil {
 		return nil, err
 	}
