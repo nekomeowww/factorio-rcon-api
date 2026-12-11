@@ -16,12 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7.1.0
         with:
-          go-version: "^1.24"
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
           cache: true
 
       # Build test
@@ -33,18 +34,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7.1.0
         with:
-          go-version: "^1.24"
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
           cache: true
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9.1.0
+        uses: golangci/golangci-lint-action@v9.3.0
         with:
-          # Optional: golangci-lint command line arguments.
+          version-file: .tool-versions
           args: "--timeout=10m"
 
   unittest:
@@ -53,15 +55,45 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7.1.0
         with:
-          go-version: "^1.24"
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
           cache: true
 
       - name: Unit tests
         run: |
           go test ./... -coverprofile=coverage.out -covermode=atomic -p=1
           go tool cover -func coverage.out
+
+  sdk:
+    name: TypeScript SDK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apis/sdk/typescript
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: apis/sdk/typescript/package.json
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: apis/sdk/typescript/.node-version
+          cache: pnpm
+          cache-dependency-path: apis/sdk/typescript/pnpm-lock.yaml
+      - name: Install SDK dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate and build SDK
+        run: pnpm run build
+      - name: Pack and verify SDK
+        run: |
+          pack_dir=$(mktemp -d)
+          pnpm pack --pack-destination "$pack_dir"
+          tar -xzf "$pack_dir"/*.tgz -C "$pack_dir"
+          cd "$pack_dir/package"
+          test -s dist/index.d.ts
+          node --input-type=module -e "await import('factorio-rcon-api-client')"

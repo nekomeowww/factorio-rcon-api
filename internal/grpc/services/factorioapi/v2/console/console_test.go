@@ -9,6 +9,7 @@ import (
 	"github.com/nekomeowww/factorio-rcon-api/v2/internal/rcon/fake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -96,63 +97,84 @@ func TestCommandEvolution(t *testing.T) {
 }
 
 func TestCommandEvolutionGet(t *testing.T) {
-	t.Run("Default", func(t *testing.T) {
+	t.Parallel()
+
+	const list = "Nauvis - Evolution factor: 0.0001. (Time 100%) (Pollution 0%) (Spawner kills 0%)\n"
+
+	for _, name := range []string{"Nauvis", "nauvis", "NAUVIS"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			conn := new(fake.FakeRCON)
+			conn.ExecuteReturnsOnCall(0, list, nil)
+			conn.ExecuteReturnsOnCall(1, "Surface \"Nauvis\" does not exist.\n", nil)
+			conn.ExecuteReturnsOnCall(2, "Evolution factor: 0.0002. (Time 100%) (Pollution 0%) (Spawner kills 0%)\n", nil)
+			c := NewConsoleService()(NewConsoleServiceParams{RCON: conn})
+
+			resp, err := c.CommandEvolutionGet(t.Context(), &v2.CommandEvolutionGetRequest{SurfaceName: name})
+			require.NoError(t, err)
+			require.Equal(t, &v2.Evolution{
+				SurfaceName:     "Nauvis",
+				EvolutionFactor: 0.0002,
+				Time:            100,
+			}, resp.GetEvolution())
+			require.Equal(t, 3, conn.ExecuteCallCount())
+
+			_, command := conn.ExecuteArgsForCall(0)
+			assert.Equal(t, "/evolution", command)
+			_, command = conn.ExecuteArgsForCall(1)
+			assert.Equal(t, "/evolution Nauvis", command)
+			_, command = conn.ExecuteArgsForCall(2)
+			assert.Equal(t, "/evolution nauvis", command)
+		})
+	}
+
+	t.Run("LabeledResponse", func(t *testing.T) {
 		t.Parallel()
 
-		logger, err := libs.NewLogger()()
+		conn := new(fake.FakeRCON)
+		conn.ExecuteReturnsOnCall(0, list, nil)
+		conn.ExecuteReturnsOnCall(1, "\nNauvis - Evolution factor: 0.9495. (Time 10%) (Pollution 84%) (Spawner kills 5%)\n\n", nil)
+		c := NewConsoleService()(NewConsoleServiceParams{RCON: conn})
+
+		resp, err := c.CommandEvolutionGet(t.Context(), &v2.CommandEvolutionGetRequest{SurfaceName: "Nauvis"})
 		require.NoError(t, err)
-		require.NotNil(t, logger)
-
-		rcon := new(fake.FakeRCON)
-
-		c := NewConsoleService()(NewConsoleServiceParams{
-			Logger: logger,
-			RCON:   rcon,
-		})
-
-		rcon.ExecuteReturns("\nNauvis - Evolution factor: 0.9495. (Time 10%) (Pollution 84%) (Spawner kills 5%)\n\n", nil)
-
-		resp, err := c.CommandEvolutionGet(context.Background(), &v2.CommandEvolutionGetRequest{
-			SurfaceName: "Nauvis",
-		})
-		require.NoError(t, err)
-		require.NotNil(t, resp)
-
 		assert.Equal(t, &v2.Evolution{
 			SurfaceName:     "Nauvis",
 			EvolutionFactor: 0.9495,
 			Time:            10,
 			Pollution:       84,
 			SpawnerKills:    5,
-		}, resp.Evolution)
+		}, resp.GetEvolution())
+		assert.Equal(t, 2, conn.ExecuteCallCount())
 	})
 
 	t.Run("NotExists", func(t *testing.T) {
 		t.Parallel()
 
-		logger, err := libs.NewLogger()()
-		require.NoError(t, err)
-		require.NotNil(t, logger)
+		conn := new(fake.FakeRCON)
+		conn.ExecuteReturns(list, nil)
+		c := NewConsoleService()(NewConsoleServiceParams{RCON: conn})
 
-		rcon := new(fake.FakeRCON)
-
-		c := NewConsoleService()(NewConsoleServiceParams{
-			Logger: logger,
-			RCON:   rcon,
-		})
-
-		rcon.ExecuteReturns("Surface \"Nauvis\" does not exist.\n", nil)
-
-		resp, err := c.CommandEvolutionGet(context.Background(), &v2.CommandEvolutionGetRequest{
-			SurfaceName: "Nauvis",
-		})
+		resp, err := c.CommandEvolutionGet(t.Context(), &v2.CommandEvolutionGetRequest{SurfaceName: "Missing"})
 		require.Error(t, err)
 		require.Nil(t, resp)
-
-		statusErr, ok := status.FromError(err)
-		require.True(t, ok)
-		require.NotNil(t, statusErr)
-
-		assert.Equal(t, statusErr.Message(), "surface Nauvis does not exist")
+		require.Equal(t, codes.NotFound, status.Code(err))
+		assert.Equal(t, "surface Missing does not exist", status.Convert(err).Message())
+		assert.Equal(t, 1, conn.ExecuteCallCount())
 	})
+}
+
+func TestCommandPlayersEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, response := range []string{"Players (0):", "Players (0):\n", "Players (0):\r\n  \r\n"} {
+		conn := new(fake.FakeRCON)
+		conn.ExecuteReturns(response, nil)
+		c := NewConsoleService()(NewConsoleServiceParams{RCON: conn})
+
+		resp, err := c.CommandPlayers(t.Context(), &v2.CommandPlayersRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, resp.GetPlayers())
+	}
 }
