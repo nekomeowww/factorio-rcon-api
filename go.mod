@@ -2,6 +2,8 @@ module github.com/nekomeowww/factorio-rcon-api/v2
 
 go 1.25.0
 
+toolchain go1.26.12
+
 require (
 	buf.build/go/protovalidate v1.1.3
 	github.com/MarceloPetrucio/go-scalar-api-reference v0.0.0-20240521013641-ce5d2efe0e06

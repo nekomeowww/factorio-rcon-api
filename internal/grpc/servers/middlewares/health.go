@@ -9,11 +9,10 @@ import (
 
 func HealthCheck(checkOptions ...health.CheckerOption) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		opts := make([]health.CheckerOption, 0)
-		opts = append(opts,
+		opts := []health.CheckerOption{
 			health.WithCacheDuration(time.Second),
-			health.WithTimeout(time.Second*10), //nolint:mnd
-		)
+			health.WithTimeout(time.Second * 10), //nolint:mnd
+		}
 
 		checker := health.NewChecker(opts...)
 		handler := health.NewHandler(checker)
