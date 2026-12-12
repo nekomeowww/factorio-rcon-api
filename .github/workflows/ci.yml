@@ -89,11 +89,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate and build SDK
         run: pnpm run build
+      - name: Type-check generated SDK
+        run: pnpm run typecheck
       - name: Pack and verify SDK
         run: |
           pack_dir=$(mktemp -d)
           pnpm pack --pack-destination "$pack_dir"
           tar -xzf "$pack_dir"/*.tgz -C "$pack_dir"
-          cd "$pack_dir/package"
-          test -s dist/index.d.ts
-          node --input-type=module -e "await import('factorio-rcon-api-client')"
+          cp test/packed.mts "$pack_dir/package/"
+          pnpm exec tsc --noEmit --strict --module NodeNext --target ES2022 "$pack_dir/package/packed.mts"
+          node "$pack_dir/package/packed.mts"
