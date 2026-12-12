@@ -2,8 +2,11 @@
   "compilerOptions": {
     "target": "ESNext",
     "lib": [
-      "ESNext"
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
     ],
+    "strict": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
     "esModuleInterop": true,
