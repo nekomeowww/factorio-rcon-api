@@ -1,5 +1,5 @@
 # --- builder ---
-FROM golang:1.26.12 as builder
+FROM golang:1.27.5 as builder
 
 ARG BUILD_VERSION
 ARG BUILD_LAST_COMMIT
